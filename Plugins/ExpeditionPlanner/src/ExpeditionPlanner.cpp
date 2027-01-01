@@ -330,7 +330,7 @@ public:
         if (plan.hasExpedition || !plan.runeshapes.empty()) {
             m_areaHadExpedition = true;
         }
-        if (plan.hasExpedition && !m_analyzer.Searching() &&
+        if (plan.ShouldShow() && !m_analyzer.Searching() &&
             (m_logRequested || (m_showDiagEntities && m_analyzer.PlanVersion() != m_lastLoggedVersion && now >= m_nextLog))) {
             m_logRequested = false;
             m_lastLoggedVersion = m_analyzer.PlanVersion();
@@ -345,13 +345,13 @@ public:
             }
         }
         const bool hasPanelCombos = !m_sortedCombos.empty();
-        if (!plan.hasExpedition && !hasPanelCombos) {
+        if (!plan.ShouldShow() && !hasPanelCombos) {
             SetWantsInput(false);
             return;
         }
 
-        if (plan.hasExpedition) {
-            if (m_settings.AutoShowOnExpedition && m_lastAutoShownArea != snap.AreaChangeCounter) {
+        if (plan.ShouldShow()) {
+            if (plan.hasExpedition && m_settings.AutoShowOnExpedition && m_lastAutoShownArea != snap.AreaChangeCounter) {
                 m_lastAutoShownArea = snap.AreaChangeCounter;
                 m_settings.ShowOverlayWindow = true;
             }
@@ -1157,15 +1157,15 @@ private:
         }
 
         if (m_settings.DrawRuneshapeLabels) {
-            for (const auto& rs : plan.runeshapes) {
-                if (!rs.hasCoords || rs.completed) continue;
+            const auto drawLabel = [&](const ExpRouter::RuneshapeInfo& rs) {
+                if (!rs.hasCoords || rs.completed) return;
                 ImVec2 pos;
-                if (!toMap(rs.gridX, rs.gridY, rs.terrainZ, pos)) continue;
+                if (!toMap(rs.gridX, rs.gridY, rs.terrainZ, pos)) return;
 
                 const ImU32 tcol = TierColorU32(rs.tier);
                 if (!plan.stacking && rs.tier == ExpRouter::Tier::Trash && !rs.inRoute) {
                     dl->AddCircle(pos, 5.5f, TierColorU32(rs.tier, 140), 0, 1.5f);
-                    continue;
+                    return;
                 }
                 dl->AddCircle(pos, 9.0f, tcol, 0, 2.2f);
 
@@ -1194,7 +1194,9 @@ private:
                 dl->AddRectFilled(boxMin, boxMax, IM_COL32(15, 15, 20, 210), 3.0f);
                 dl->AddRect(boxMin, boxMax, rs.inRoute ? IM_COL32(80, 255, 110, 255) : tcol, 3.0f, 0, 1.2f);
                 dl->AddText(ImVec2(boxMin.x + 4.0f, boxMin.y + 2.0f), tcol, buf);
-            }
+            };
+            for (const auto& rs : plan.others) drawLabel(rs);
+            for (const auto& rs : plan.runeshapes) drawLabel(rs);
         }
 
         if (!plan.route.empty()) {

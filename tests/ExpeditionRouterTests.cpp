@@ -675,12 +675,58 @@ static void SingleFinaleAfterReplans() {
     uint32_t id = 80;
     // The player sets off the planned finale early, so the other one becomes the end.
     const bool firstIs10 = Info(f.analyzer.LastPlan(), 10).finale;
-    const std::pair<float, float> small{535.f, 545.f}, ten{585.f, 515.f}, eleven{585.f, 610.f};
-    for (const auto& [x, y] : {small, firstIs10 ? ten : eleven, firstIs10 ? eleven : ten}) {
+    const std::pair<float, float> four{535.f, 545.f}, ten{585.f, 515.f}, eleven{585.f, 610.f};
+    for (const auto& [x, y] : {four, firstIs10 ? ten : eleven, firstIs10 ? eleven : ten}) {
         f.snap.Entities.push_back(Entity(id++, L"ExpeditionExplosive", x, y));
         check();
     }
     CHECK(Info(f.analyzer.LastPlan(), firstIs10 ? 11 : 10).finale);
+}
+
+static void StrayRemnantsStayVisible() {
+    Fixture f;
+    f.settings.ActivePreset = RoutePreset::RuneFinale;
+    f.Station(10, 560, 500, 4, 0);
+    f.Reward(10, "Chain", 1, "Cold");
+    f.Station(11, 1400, 1400, 4, 0); // far from the detonator, never in the chain
+    f.Reward(11, "Stray", 1, "Fire");
+    CHECK(f.Run().ShouldShow() && !Info(f.analyzer.LastPlan(), 11).inRoute);
+    // Blow up the chain: the charge goes off and a monster climbs out.
+    f.snap.Entities.push_back(Entity(90, L"ExpeditionExplosive", 550, 510));
+    f.Run();
+    f.snap.Entities.pop_back();
+    f.snap.Entities.push_back(Entity(91, L"Metadata/Monsters/LeagueExpedition/Soldier", 552, 512, PluginSDK::EntityType::Monster));
+    stations[0].completed = 1;
+    const auto& p = f.Run();
+    CHECK(!p.hasExpedition); // the chain is over, which used to hide everything
+    CHECK(p.route.empty() && p.ShouldShow() && Info(p, 11).hasCoords && !Info(p, 11).completed);
+    stations[1].completed = 1;
+    CHECK(!f.Run().ShouldShow());
+}
+
+static void OtherDetonatorRemnants() {
+    Fixture f;
+    f.settings.ActivePreset = RoutePreset::RuneFinale;
+    f.Station(10, 560, 500, 4, 0);
+    f.Reward(10, "Near", 1, "Cold");
+    f.snap.Entities.push_back(Entity(3, L"ExpeditionDetonator", 1600, 500));
+    f.Station(50, 1650, 500, 9, 0);
+    f.Reward(50, "Far", 50, "Soul");
+    f.snap.Player.GridPositionX = 500;
+    const auto& p = f.Run();
+    // Shown with its details, but not part of this chain's plan.
+    CHECK(p.runeshapes.size() == 1 && p.others.size() == 1 && p.others[0].entityId == 50);
+    CHECK(p.others[0].hasCoords && p.others[0].bestName == "Far" && !p.others[0].inRoute);
+    CheckFinaleLast(p, 10);
+    CHECK(FormatDebugLog(p, f.settings).find("Remnants of other detonators (1)") != std::string::npos);
+    // This chain is done, the other cluster is still shown.
+    stations[0].completed = 1;
+    CHECK(!f.Run().hasExpedition && f.analyzer.LastPlan().ShouldShow());
+    // Walk over: the roles swap.
+    f.snap.Player.GridPositionX = 1600;
+    f.Run();
+    CHECK(f.analyzer.LastPlan().others.size() == 1 && f.analyzer.LastPlan().others[0].entityId == 10);
+    CheckFinaleLast(f.analyzer.LastPlan(), 50);
 }
 
 static void AdviceSurvivesDetonation() {
@@ -821,6 +867,8 @@ int main() {
         PanelFromRealLog();
         SentryRunes();
         SingleFinaleAfterReplans();
+        StrayRemnantsStayVisible();
+        OtherDetonatorRemnants();
         AdviceSurvivesDetonation();
         RuneFinaleRarityOrder();
         RuneFinaleSingleCharge();

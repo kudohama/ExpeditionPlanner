@@ -240,7 +240,16 @@ struct PlanResult {
     bool                       indicatorFail = false;
     std::vector<DiagEntity>    diagEntities;
     std::vector<SentryInfo>    sentries;
+    std::vector<RuneshapeInfo> others; // remnants of another detonator: shown, never planned
     std::vector<AreaModInfo>   areaMods;
+
+    // Remnants outside the detonated chain stay usable after it ends.
+    bool HasOpenRemnants() const {
+        const auto open = [](const auto& rs) { return rs.hasCoords && !rs.completed; };
+        return std::any_of(runeshapes.begin(), runeshapes.end(), open) ||
+               std::any_of(others.begin(), others.end(), open);
+    }
+    bool ShouldShow() const { return hasExpedition || HasOpenRemnants(); }
 };
 
 struct PanelPick {
@@ -608,6 +617,10 @@ inline std::string FormatDebugLog(const PlanResult& plan, const PlannerSettings&
             << ") distStart=" << dStart << " fail=" << (plan.indicatorFail ? 1 : 0) << "\n";
     }
 
+    out << "\n-- Remnants of other detonators (" << plan.others.size() << ") --\n";
+    for (const auto& rs : plan.others)
+        out << "  id=" << rs.entityId << " completed=" << (rs.completed ? 1 : 0) << " slots=" << rs.holeCount
+            << " pos=(" << rs.gridX << ", " << rs.gridY << ") best=" << rs.bestName << "\n";
     out << "\n-- Sentry candidates (" << plan.sentries.size() << ") --\n";
     for (const auto& sentry : plan.sentries) {
         out << "  id=" << sentry.id << " path=" << sentry.path << " runes=";
@@ -734,6 +747,7 @@ public:
 
     void ResetArea(uint64_t areaCounter) {
         m_advice.clear();
+        m_others.clear();
         m_sentries.clear();
         m_sentryRunes.clear();
         m_areaCounter = areaCounter;
@@ -1097,12 +1111,20 @@ public:
             }
         }
 
+        std::vector<PluginSDK::Runeshape> others;
         if (detonators.size() > 1) {
             std::erase_if(stations, [&](const PluginSDK::Runeshape& rs) {
                 const auto it = m_cachedCoords.find(static_cast<uint32_t>(rs.entityId));
-                return it != m_cachedCoords.end() && nearest(it->second.x, it->second.y) != active;
+                if (it == m_cachedCoords.end() || nearest(it->second.x, it->second.y) == active) return false;
+                others.push_back(rs);
+                return true;
             });
         }
+        std::sort(others.begin(), others.end(), [](const auto& a, const auto& b) { return a.entityId < b.entityId; });
+        const bool othersChanged = !std::equal(others.begin(), others.end(), m_others.begin(), m_others.end(),
+            [](const auto& a, const auto& b) {
+                return a.entityId == b.entityId && a.completed == b.completed && a.rewardCount == b.rewardCount;
+            });
         std::sort(stations.begin(), stations.end(), [](const auto& a, const auto& b) { return a.entityId < b.entityId; });
         const bool stationsChanged = !std::equal(stations.begin(), stations.end(),
             m_lastRuneshapes.begin(), m_lastRuneshapes.end(), [](const auto& a, const auto& b) {
@@ -1140,7 +1162,7 @@ public:
         auto sentryRunes = SentryRuneKey();
         const bool sentryChanged = sentryRunes != m_sentryRunes;
         m_sentryRunes = std::move(sentryRunes);
-        if (entityChanged || switched || forceRecompute || m_dirty || modsChanged || sentryChanged || bombsChanged || stationsChanged ||
+        if (entityChanged || switched || forceRecompute || m_dirty || modsChanged || sentryChanged || bombsChanged || stationsChanged || othersChanged ||
             canPlan != m_lastPlan.canPlan || finished != m_finished || diagnostics != m_diagnostics ||
             ninjaRevision != m_ninjaRevision || hostRevision != m_hostRevision ||
             walkGrid.data != m_gridData || m_bossFound != m_lastPlan.hasBoss) {
@@ -1148,6 +1170,7 @@ public:
             m_finished = finished;
             m_diagnostics = diagnostics;
             m_lastRuneshapes = std::move(stations);
+            m_others = std::move(others);
             m_ninjaRevision = ninjaRevision;
             m_hostRevision = hostRevision;
             m_gridData = walkGrid.data;
@@ -1268,6 +1291,7 @@ private:
         float rarityBonus = 0.0f;
     };
     std::unordered_map<uint64_t, Advice> m_advice;
+    std::vector<PluginSDK::Runeshape> m_others;
     std::unordered_map<uint32_t, SentryInfo> m_sentries;
     std::string m_sentryRunes;
     int m_adviceHoles = 0, m_adviceRunes = 0;
@@ -1414,8 +1438,9 @@ private:
         res.hasExpedition = !m_finished && (m_detonatorFound || !rawRuneshapes.empty());
         // The player can still be choosing a recipe after placement ends.
         // Preserve prices for unclaimed stations without resuming routing.
-        if (!res.hasExpedition && std::none_of(rawRuneshapes.begin(), rawRuneshapes.end(),
-                                                [](const auto& rs) { return !rs.completed; })) {
+        const auto open = [](const auto& rs) { return !rs.completed; };
+        if (!res.hasExpedition && std::none_of(rawRuneshapes.begin(), rawRuneshapes.end(), open) &&
+            std::none_of(m_others.begin(), m_others.end(), open)) {
             m_lastPlan = std::move(res);
             return;
         }
@@ -1438,7 +1463,9 @@ private:
 
         // 1. Evaluate Runeshapes
         const float chaosPerDiv = ninja.ChaosPerDiv(ctx);
-        for (const auto& rs : rawRuneshapes) {
+        for (size_t n = 0; n < rawRuneshapes.size() + m_others.size(); ++n) {
+            const bool other = n >= rawRuneshapes.size();
+            const auto& rs = other ? m_others[n - rawRuneshapes.size()] : rawRuneshapes[n];
             RuneshapeInfo info;
             info.entityId   = rs.entityId;
             info.color      = rs.color;
@@ -1516,7 +1543,7 @@ private:
                 info.isValuable = info.forced || res.stacking || info.bestDiv >= s.MinTargetRuneshapeDiv;
             }
 
-            res.runeshapes.push_back(std::move(info));
+            (other ? res.others : res.runeshapes).push_back(std::move(info));
         }
 
         std::sort(res.runeshapes.begin(), res.runeshapes.end(), [&](const RuneshapeInfo& a, const RuneshapeInfo& b) {
