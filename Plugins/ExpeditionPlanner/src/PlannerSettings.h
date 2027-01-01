@@ -39,6 +39,7 @@ struct PlannerSettings {
     ExpeditionModeProfile NormalProfile { 5,  107.5f, 35.0f };
     bool  AutoApplyMapMods = true;
     bool  IncludeSleeping  = true;
+    bool  RemnantRarityNode = false; // Atlas passive: +50% rarity of items per Remnant detonated
 
     // Target weights (Rune, Chests, Strongboxes, Waystones, Other, Relic + Karui sealed chest)
     float WeightRareCurrency  = 150.0f; // Chests: Rare Currency
@@ -93,6 +94,7 @@ struct PlannerSettings {
         out << "  \"NormalExplosiveRadius\": " << NormalProfile.ExplosiveRadius << ",\n";
         out << "  \"AutoApplyMapMods\": " << (AutoApplyMapMods ? "true" : "false") << ",\n";
         out << "  \"IncludeSleeping\": " << (IncludeSleeping ? "true" : "false") << ",\n";
+        out << "  \"RemnantRarityNode\": " << (RemnantRarityNode ? "true" : "false") << ",\n";
         out << "  \"WeightRareCurrency\": " << WeightRareCurrency << ",\n";
         out << "  \"WeightKaruiChest\": " << WeightKaruiChest << ",\n";
         out << "  \"WeightCurrencyChest\": " << WeightCurrencyChest << ",\n";
@@ -159,6 +161,7 @@ struct PlannerSettings {
         getFloat("NormalExplosiveRadius", NormalProfile.ExplosiveRadius);
         getBool("AutoApplyMapMods", AutoApplyMapMods);
         getBool("IncludeSleeping", IncludeSleeping);
+        getBool("RemnantRarityNode", RemnantRarityNode);
 
         getFloat("WeightRareCurrency", WeightRareCurrency);
         getFloat("WeightKaruiChest", WeightKaruiChest);
