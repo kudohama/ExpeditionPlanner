@@ -6,6 +6,8 @@
 
 ## English
 
+Modified version of [Aloqq/ExpeditionPlanner](https://github.com/Aloqq/ExpeditionPlanner).
+
 A **POEFixer (SDK v6)** plugin for **Path of Exile 2** that replaces the built-in expedition planner with a custom **poe.ninja**-powered Runeshape evaluator and explosive chain optimizer.
 
 ### Key Features
@@ -36,11 +38,11 @@ A **POEFixer (SDK v6)** plugin for **Path of Exile 2** that replaces the built-i
 
 #### Option 1: via POEFixer (Recommended)
 1. Open **POEFixer → Plugins → Plugin Manager → Add from GitHub**.
-2. Paste: `https://github.com/Aloqq/ExpeditionPlanner`
+2. Paste: `https://github.com/kudohama/ExpeditionPlanner`
 3. The plugin will be installed and enabled automatically, with one-click updates.
 
 #### Option 2: Manual Install
-1. Download `ExpeditionPlanner.zip` from [Releases](https://github.com/Aloqq/ExpeditionPlanner/releases/latest).
+1. Download `ExpeditionPlanner.zip` from [Releases](https://github.com/kudohama/ExpeditionPlanner/releases/latest).
 2. Extract it into your root POEFixer folder (`Plugins\ExpeditionPlanner\ExpeditionPlanner.dll`).
 3. Restart POEFixer and enable **Expedition Planner** under **Plugins**.
 
@@ -89,10 +91,10 @@ After a Release build, run `.\tests\Run.ps1` in an x64 Visual Studio developer P
 
 #### Способ 1: через POEFixer (рекомендуется)
 1. Откройте **POEFixer → Plugins → Plugin Manager → Add from GitHub**.
-2. Вставьте ссылку: `https://github.com/Aloqq/ExpeditionPlanner`
+2. Вставьте ссылку: `https://github.com/kudohama/ExpeditionPlanner`
 3. Плагин скачается, установится и включится автоматически (обновления будут приходить сами).
 
 #### Способ 2: вручную из Releases
-1. Скачайте `ExpeditionPlanner.zip` со страницы [Releases](https://github.com/Aloqq/ExpeditionPlanner/releases/latest).
+1. Скачайте `ExpeditionPlanner.zip` со страницы [Releases](https://github.com/kudohama/ExpeditionPlanner/releases/latest).
 2. Распакуйте архив в корневую папку POEFixer (`Plugins\ExpeditionPlanner\ExpeditionPlanner.dll`).
 3. Перезапустите POEFixer и включите **Expedition Planner** во вкладке **Plugins**.

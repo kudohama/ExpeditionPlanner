@@ -51,3 +51,40 @@ jobs:
           Import-Module "$env:VS_PATH\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
           Enter-VsDevShell -VsInstallPath $env:VS_PATH -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
           .\tests\Run.ps1
+
+      # The Plugin Manager installs <Repo>.zip from the latest release, so this
+      # needs the repository to be named ExpeditionPlanner, like the DLL.
+      - name: Release zip
+        run: Compress-Archive -Path dist\Plugins -DestinationPath ExpeditionPlanner.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: ExpeditionPlanner.zip
+          if-no-files-found: error
+
+  # Publishes a release when main carries a plugin version not released yet.
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-zip
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(grep -A4 '^POEFIXER_PLUGIN_INFO(' Plugins/ExpeditionPlanner/src/ExpeditionPlanner.cpp | grep -oE '"[0-9]+\.[0-9]\.[0-9]"' | tr -d '"')
+          tag="v$version"
+          unzip -tq ExpeditionPlanner.zip Plugins/ExpeditionPlanner/ExpeditionPlanner.dll
+          if [ "$(gh release list --limit 200 --json tagName --jq "any(.[]; .tagName == \"$tag\")")" = true ]; then
+            echo "$tag is already released."
+            exit 0
+          fi
+          gh release create "$tag" ExpeditionPlanner.zip --target "$GITHUB_SHA" --title "ExpeditionPlanner $tag (finale)" --notes "Built from $GITHUB_SHA. Modified version of Aloqq/ExpeditionPlanner."
