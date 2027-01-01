@@ -14,7 +14,7 @@ inline constexpr PluginSDK::I18n::Entry kPluginLangEn[] = {
     { "diag_header", "Target diagnostics ({count}):" },
     { "diag_more", "... and {count} more (full list in route_debug.log)" },
     { "diag_paths", "Path diagnostics" },
-    { "finale_tip", "Collect as many different propagating runes as possible, then end on the reachable remnant with the most rune slots so its waves inherit them all. Pick the recipe shown for each station. Ignore prices and chests. Priority: Opulent > Power, Death, Bond > Time, Oath, Rebirth > others. Visit as many remnants as possible, small ones first, because each completed remnant makes later ones richer." },
+    { "finale_tip", "Collect as many different propagating runes as possible, then end on the reachable remnant with the most rune slots so its waves inherit them all. Pick the recipe shown for each station. Ignore prices and chests. Priority: Power > Opulent > Death > Time, Oath, Rebirth > others. Visit as many remnants as possible, small ones first, because each completed remnant makes later ones richer. Avoids Bond." },
     { "mini_close", "Close" },
     { "mini_combos", "Combinations" },
     { "mini_farm", "FARM" },

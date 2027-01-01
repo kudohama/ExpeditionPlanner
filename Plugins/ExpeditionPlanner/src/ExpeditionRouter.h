@@ -413,11 +413,10 @@ inline void ApplyExpeditionMods(EffectiveParams& ep, const std::vector<AreaModIn
     if (onlyCharges) ep.maxCharges = (std::min)(onlyCharges, 30);
 }
 
-enum class RuneTier : int { B = 0, A = 1, S = 2, SPlus = 3 };
+enum class RuneTier : int { B = 0, A = 1, S = 2, SPlus = 3, Top = 4, Avoid = 5 };
 
 // Priority of a propagating rune in the RuneFinale preset. Edit the lists to retune.
 inline RuneTier ClassifyRune(std::string_view rune) {
-    if (HasOpulence(rune)) return RuneTier::SPlus;
     const auto name = ToAsciiLower(rune);
     const auto hasWord = [&](std::string_view word) {
         const auto letter = [](char c) { return c >= 'a' && c <= 'z'; };
@@ -427,7 +426,10 @@ inline RuneTier ClassifyRune(std::string_view rune) {
         }
         return false;
     };
-    for (const auto word : {"power", "death", "bond"}) if (hasWord(word)) return RuneTier::S;
+    if (hasWord("bond")) return RuneTier::Avoid;
+    if (hasWord("power")) return RuneTier::Top;
+    if (HasOpulence(rune)) return RuneTier::SPlus;
+    if (hasWord("death")) return RuneTier::S;
     for (const auto word : {"time", "oath", "rebirth"}) if (hasWord(word)) return RuneTier::A;
     return RuneTier::B;
 }
@@ -1504,8 +1506,12 @@ private:
                 auto& options = m_options[k];
                 for (int r = 0; r < static_cast<int>(rs.rewards.size()); ++r) {
                     const auto& rw = rs.rewards[r];
-                    const uint64_t runes = res.effective.runesPass ? Parse(rw.propagatingRunes) : 0;
-                    const double bonus = base + 100.0 * std::clamp(rw.recipeSize, 0, 10) + (rw.propagatingHasRare ? 20.0f : 0.0f) +
+                    uint64_t runes = res.effective.runesPass ? Parse(rw.propagatingRunes) : 0;
+                    // An avoided rune is worth nothing and costs more than any route can
+                    // gain: take another recipe, or leave the remnant out. Force overrides.
+                    const bool avoid = (runes & Mask(RuneTier::Avoid)) != 0;
+                    runes &= ~Mask(RuneTier::Avoid);
+                    const double bonus = base - (avoid ? 1e8 : 0.0) + 100.0 * std::clamp(rw.recipeSize, 0, 10) + (rw.propagatingHasRare ? 20.0f : 0.0f) +
                         0.05f * static_cast<float>(std::clamp(rw.comboWeight, 0, 200)) +
                         std::clamp(rw.totalDiv, 0.0f, 1.0f);
                     auto same = std::find_if(options.begin(), options.end(),
@@ -1527,12 +1533,12 @@ private:
 
         // One more remnant (rarity and rare modifiers for everything after it)
         // and one more different rune count the same and come first. Tiers then
-        // decide which runes: one S+ outweighs every S, one S every A, and one A
-        // outweighs recipe length, visiting order, rarity and user weights.
+        // decide which runes: each tier outweighs all lower ones together, and one
+        // A outweighs recipe length, visiting order, rarity and user weights.
         double Value(const Entry& e) const {
-            return 1e6 * std::popcount(e.runes) + ((e.runes & Mask(RuneTier::SPlus)) ? 4e5 : 0.0) +
-                   1.2e5 * std::popcount(e.runes & Mask(RuneTier::S)) +
-                   3e4 * std::popcount(e.runes & Mask(RuneTier::A)) + e.bonus;
+            const auto has = [&](RuneTier tier) { return std::popcount(e.runes & Mask(tier)); };
+            return 1e6 * std::popcount(e.runes) + 5e5 * has(RuneTier::Top) + 2.5e5 * has(RuneTier::SPlus) +
+                   1.2e5 * has(RuneTier::S) + 3e4 * has(RuneTier::A) + e.bonus;
         }
         uint64_t Mask(RuneTier tier) const { return m_tiers[static_cast<int>(tier)]; }
 
@@ -1584,7 +1590,7 @@ private:
         std::vector<std::vector<Option>> m_options;
         std::unordered_map<std::string, int> m_ids;
         std::unordered_map<uint64_t, std::vector<Entry>> m_memo;
-        uint64_t m_tiers[4] = {};
+        uint64_t m_tiers[6] = {};
     };
 
     // RuneFinale preset. A remnant passes its rune only to later charges, so the
@@ -1643,7 +1649,7 @@ private:
 
         struct Node { Candidate at; int parent; };
         struct State { Candidate at; uint64_t mask; int node; double rank; float goalDist; double loot; };
-        struct Result { int finale = -1; uint64_t mask = 0; double score = -1.0; std::vector<Candidate> steps; } best;
+        struct Result { int finale = -1; uint64_t mask = 0; double score = -1e300; std::vector<Candidate> steps; } best;
         constexpr size_t kBeam = 1000, kDirect = 80;
 
         std::vector<std::vector<Candidate>> covering(count);

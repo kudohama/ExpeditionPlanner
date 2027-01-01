@@ -348,6 +348,25 @@ static void RuneFinaleOrder() {
     CheckFinaleLast(f.Run(), 12);
 }
 
+static void RuneFinaleAvoid() {
+    // A mixed recipe with Bond loses to any other one.
+    Fixture f;
+    f.settings.ActivePreset = RoutePreset::RuneFinale;
+    f.Station(10, 600, 500, 4, 0);
+    f.Reward(10, "Mixed", 500, "Power, Bond", 200);
+    f.Reward(10, "Plain", 1, "Cold");
+    f.Station(11, 700, 500, 9, 0);
+    f.Reward(11, "End", 1, "Bond"); // the last remnant passes nothing on
+    CheckFinaleLast(f.Run(), 11);
+    CHECK(Info(f.analyzer.LastPlan(), 10).bestName == "Plain");
+    // Bond already under a charge must not stop the rest of the plan.
+    recipes[10].clear();
+    f.Reward(10, "Bond only", 1, "Bond");
+    f.snap.Entities.push_back(Entity(60, L"ExpeditionExplosive", 595, 515));
+    f.analyzer.InvalidateRoute();
+    CheckFinaleLast(f.Run(), 11);
+}
+
 static void RuneFinaleBudgetAndReplan() {
     Fixture f;
     f.settings.ActivePreset = RoutePreset::RuneFinale;
@@ -633,19 +652,27 @@ static void RuneFinaleRecipeValue() {
 
 static void RuneFinalePriority() {
     CHECK(ClassifyRune("Opulent") == RuneTier::SPlus && ClassifyRune("Opulence") == RuneTier::SPlus);
-    for (const auto r : {"Power", "death", "Rune of Bond"}) CHECK(ClassifyRune(r) == RuneTier::S);
+    CHECK(ClassifyRune("Power") == RuneTier::Top && ClassifyRune("death") == RuneTier::S);
+    CHECK(ClassifyRune("Bond") == RuneTier::Avoid && ClassifyRune("Rune of Bond") == RuneTier::Avoid);
     for (const auto r : {"Time", "Oath", "Rebirth"}) CHECK(ClassifyRune(r) == RuneTier::A);
     for (const auto r : {"Soul", "Cold", "Sometimes", ""}) CHECK(ClassifyRune(r) == RuneTier::B);
 
     // One carrier: the recipe follows the tier, not price or the host's weight.
-    const char* order[] = {"Opulent", "Bond", "Rebirth", "Cold"};
-    for (int first = 0; first < 4; ++first) {
+    const char* order[] = {"Power", "Opulent", "Death", "Rebirth", "Cold", "Bond"};
+    for (int first = 0; first < 6; ++first) {
         Fixture f;
         f.settings.ActivePreset = RoutePreset::RuneFinale;
         f.Station(10, 600, 500, 4, 0);
-        for (int r = 3; r >= first; --r) f.Reward(10, order[r], 100.f * r, order[r], r == 3 ? 200 : 0);
+        for (int r = 5; r >= first; --r) f.Reward(10, order[r], 100.f * r, order[r], r == 5 ? 200 : 0);
         f.Station(11, 700, 500, 9, 0);
         f.Reward(11, "End", 1, "Soul");
+        if (first == 5) { // only Bond left: leave the remnant out, unless forced
+            CHECK(!Info(f.Run(), 10).inRoute && f.analyzer.LastPlan().inheritedRunes == 0);
+            f.analyzer.ManualOverrides[10] = 1;
+            f.analyzer.InvalidateRoute();
+            CHECK(Info(f.Run(), 10).inRoute);
+            continue;
+        }
         CHECK(Info(f.Run(), 10).bestName == order[first]);
         CheckFinaleLast(f.analyzer.LastPlan(), 11);
     }
@@ -677,6 +704,7 @@ int main() {
         RuneFinaleOrder();
         RuneFinaleBudgetAndReplan();
         RuneFinalePriority();
+        RuneFinaleAvoid();
         RuneFinaleRecipeValue();
         ExpeditionMods();
         LateExpeditionMods();
