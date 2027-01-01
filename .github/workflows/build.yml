@@ -53,7 +53,8 @@ jobs:
           .\tests\Run.ps1
 
       # The Plugin Manager installs <Repo>.zip from the latest release, so this
-      # needs the repository to be named ExpeditionPlanner, like the DLL.
+      # would need the repository to be named ExpeditionPlanner, like the DLL. Until
+      # then the zip is for a manual install.
       - name: Release zip
         run: Compress-Archive -Path dist\Plugins -DestinationPath ExpeditionPlanner.zip
 

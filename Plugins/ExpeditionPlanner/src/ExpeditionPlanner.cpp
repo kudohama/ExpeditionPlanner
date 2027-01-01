@@ -1465,6 +1465,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) {
 POEFIXER_PLUGIN_INFO(
     "ExpeditionPlanner",
     "Expedition Planner (Finale)",
-    "9.3.6",
+    "9.3.7",
     "Aloq",
     "Priced Runeshape tiers via poe.ninja and custom explosive chain planner.")

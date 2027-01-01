@@ -719,6 +719,57 @@ static void StrayRemnantsStayVisible() {
     CHECK(!f.Run().ShouldShow());
 }
 
+static void GuideSurvivesSentryAndUndo() {
+    const auto setup = [](Fixture& f) {
+        f.settings.ActivePreset = RoutePreset::RuneFinale;
+        f.Station(10, 590, 500, 3, 0);
+        f.Reward(10, "First", 1, "Cold");
+        f.Station(11, 680, 500, 9, 0);
+        f.Reward(11, "End", 1, "Soul");
+    };
+    const auto remove = [](Fixture& f, uint32_t id) {
+        std::erase_if(f.snap.Entities, [&](const auto& e) { return e.Id == id; });
+    };
+    const auto monster = [](uint32_t id, const wchar_t* path) {
+        return Entity(id, path, 560, 500, PluginSDK::EntityType::Monster);
+    };
+    {
+        // From a real log: the sentry's path, next to the player who undoes a charge.
+        Fixture f;
+        setup(f);
+        f.snap.Entities.push_back(monster(70, L"Metadata/Monsters/LeagueExpeditionNew/Sentinels/KalguurDrone@80"));
+        f.snap.Entities.push_back(Entity(60, L"ExpeditionExplosive", 570, 500));
+        CHECK(f.Run().placedBombs.size() == 1);
+        remove(f, 60);
+        CHECK(f.Run().canPlan && f.Run().canPlan && !f.analyzer.LastPlan().route.empty());
+        // A real explosion still ends the chain with the sentry around.
+        f.snap.Entities.push_back(Entity(61, L"ExpeditionExplosive", 570, 500));
+        CHECK(f.Run().placedBombs.size() == 1);
+        remove(f, 61);
+        f.snap.Entities.push_back(monster(71, L"Metadata/Monsters/LeagueExpeditionNew/Monster"));
+        CHECK(!f.Run().canPlan);
+        // Placing again proves that verdict wrong.
+        f.snap.Entities.push_back(Entity(80, L"ExpeditionPlacementIndicator", 560, 500));
+        CHECK(f.Run().canPlan && !f.analyzer.LastPlan().route.empty());
+    }
+    {
+        // A monster that was there long before the undo.
+        Fixture f;
+        setup(f);
+        f.snap.Entities.push_back(monster(70, L"Metadata/Monsters/LeagueExpeditionNew/FrozenBoss"));
+        f.snap.Entities.push_back(Entity(60, L"ExpeditionExplosive", 570, 500));
+        CHECK(f.Run().placedBombs.size() == 1);
+        std::this_thread::sleep_for(milliseconds(2100));
+        remove(f, 60);
+        CHECK(f.Run().canPlan && f.Run().canPlan);
+        // The guide does not blink while the next plan is computed.
+        f.analyzer.InvalidateRoute();
+        f.analyzer.Update(f.snap, &f.ctx, f.ninja, f.settings, {}, false);
+        CHECK(f.analyzer.Searching() && !f.analyzer.LastPlan().route.empty());
+        f.Wait();
+    }
+}
+
 static void OtherDetonatorRemnants() {
     Fixture f;
     f.settings.ActivePreset = RoutePreset::RuneFinale;
@@ -985,6 +1036,7 @@ int main() {
         SingleFinaleAfterReplans();
         StrayRemnantsStayVisible();
         OtherDetonatorRemnants();
+        GuideSurvivesSentryAndUndo();
         AdviceSurvivesDetonation();
         RuneFinaleRarityOrder();
         RuneFinaleRarityNode();

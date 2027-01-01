@@ -793,6 +793,7 @@ public:
         m_seenTargets.clear();
         m_placedBombs.clear();
         m_recentlyRemovedBombs.clear();
+        m_evidenceSince.clear();
         ManualOverrides.clear();
         m_lastPlan = {};
         m_dirty = true;
@@ -848,8 +849,12 @@ public:
             if (e.EntityType == PluginSDK::EntityType::Monster) {
                 if (isExpPath && (e.Rarity >= 3 || pathLower.find("boss") != std::string::npos))
                     m_bossFound = true;
-                if (!e.IsSleeping && pathLower.find("/monsters/leagueexpedition") != std::string::npos)
+                // A Verisium Sentry shares the monsters' path but follows the player all the time.
+                if (!e.IsSleeping && pathLower.find("/monsters/leagueexpedition") != std::string::npos &&
+                    pathLower.find("/sentinels/") == std::string::npos && pathLower.find("kalguurdrone") == std::string::npos) {
                     detonationEvidence.push_back({e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight});
+                    m_evidenceSince.try_emplace(e.Id, std::chrono::steady_clock::now());
+                }
                 continue;
             }
             if (!isExpPath && e.EntityType != PluginSDK::EntityType::ExpeditionMarker &&
@@ -989,8 +994,10 @@ public:
             }
 
             if (isTarget) {
-                if (e.IsChestOpened && !e.IsSleeping && e.EntitySubtype == PluginSDK::EntitySubtype::ExpeditionChest)
+                if (e.IsChestOpened && !e.IsSleeping && e.EntitySubtype == PluginSDK::EntitySubtype::ExpeditionChest) {
                     detonationEvidence.push_back({e.Id, e.GridPositionX, e.GridPositionY, e.TerrainHeight});
+                    m_evidenceSince.try_emplace(e.Id, std::chrono::steady_clock::now());
+                }
                 m_seenTargets.insert(e.Id);
                 auto it = m_cachedTargets.find(e.Id);
                 if (it == m_cachedTargets.end()) {
@@ -1100,15 +1107,19 @@ public:
         // Simply losing a charge can also mean Undo, so never latch on loss alone.
         if (active && !m_hasIndicator && (!m_placedBombs.empty() || !m_recentlyRemovedBombs.empty())) {
             const float evidenceR = (std::max)(m_lastPlan.effective.blastR * 1.5f, 80.0f);
+            // What was already there before the charge vanished (a frozen boss, a
+            // straggler, an old chest) proves nothing: undoing a charge looks the same.
+            constexpr auto kGrace = std::chrono::seconds(2);
             for (const auto& object : detonationEvidence) {
-                const bool hitPlaced = std::any_of(m_placedBombs.begin(), m_placedBombs.end(), [&](const auto& entry) {
+                const auto since = m_evidenceSince[object.entityId];
+                const bool hitPlaced = since >= nowTp - kGrace && std::any_of(m_placedBombs.begin(), m_placedBombs.end(), [&](const auto& entry) {
                     const auto& pb = entry.second;
                     return !frameBombs.contains(entry.first) &&
                            Dist2D(object.gridX, object.gridY, pb.gridX, pb.gridY) <= evidenceR;
                 });
                 const bool hitRecent = !hitPlaced && std::any_of(m_recentlyRemovedBombs.begin(), m_recentlyRemovedBombs.end(),
                     [&](const RemovedBomb& rb) {
-                        return Dist2D(object.gridX, object.gridY, rb.bomb.gridX, rb.bomb.gridY) <= evidenceR;
+                        return since >= rb.removedAt - kGrace && Dist2D(object.gridX, object.gridY, rb.bomb.gridX, rb.bomb.gridY) <= evidenceR;
                     });
                 if (hitPlaced || hitRecent) {
                     m_finishedDetonators.insert(activeDetId);
@@ -1188,6 +1199,9 @@ public:
         const bool allDone = !stations.empty() &&
             std::all_of(stations.begin(), stations.end(), [](const auto& rs) { return rs.completed; });
         if (allDone && active) m_finishedDetonators.insert(activeDetId);
+        // Placing again with remnants left means the chain never went off.
+        else if (active && m_hasIndicator && !stations.empty() &&
+                 nearest(m_indicator.gridX, m_indicator.gridY) == active) m_finishedDetonators.erase(activeDetId);
         const bool finished = allDone || m_finishedDetonators.contains(activeDetId);
         if (!active || finished) liveBombs.clear();
         if (finished) {
@@ -1336,6 +1350,7 @@ private:
         std::chrono::steady_clock::time_point removedAt;
     };
     std::vector<RemovedBomb>                  m_recentlyRemovedBombs;
+    std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> m_evidenceSince; // first sighting
     bool                                      m_hasIndicator  = false;
     PlacedBomb                                m_indicator{};
     bool                                      m_indicatorFail = false;
@@ -1665,6 +1680,13 @@ private:
 
         if (canPlan && (!res.targets.empty() || !res.runeshapes.empty())) {
             m_nextSearch = SearchJob{s, walkGrid.Owned()};
+            // Keep showing the old route until the new one is ready, unless it is
+            // for another detonator or the placed charges changed.
+            if (m_lastPlan.canPlan && m_lastPlan.areaCounter == res.areaCounter &&
+                m_lastPlan.startX == res.startX && m_lastPlan.startY == res.startY &&
+                std::equal(liveBombs.begin(), liveBombs.end(), m_lastPlan.placedBombs.begin(), m_lastPlan.placedBombs.end(),
+                           [](const auto& a, const auto& b) { return a.gridX == b.gridX && a.gridY == b.gridY; }))
+                res.route = m_lastPlan.route;
         }
 
         m_lastPlan = std::move(res);
@@ -2010,7 +2032,8 @@ private:
 
     static void BuildRouteInternal(PlanResult& res, const PlannerSettings& s, const WalkGridView& walkGrid,
                                    std::stop_token stop) {
-        // The plan may still show the previous advice; never let it leak into the new one.
+        // The plan may still show the previous route and advice; never let them leak into the new one.
+        res.route.clear();
         for (auto& rs : res.runeshapes) {
             rs.order = 0;
             rs.finale = false;
