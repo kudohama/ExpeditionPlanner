@@ -142,6 +142,17 @@ struct DiagEntity {
     std::string baseName;
 };
 
+// A Verisium Sentry: unearthed, it follows the player and adds its own runes to
+// the monsters it empowers in the whole area.
+struct SentryInfo {
+    uint32_t    id = 0;
+    std::string path;
+    std::vector<std::string> mods;  // raw ids and names, for the log
+    std::vector<std::string> runes;
+    int         readsLeft = 20;
+    std::chrono::steady_clock::time_point lastSeen{};
+};
+
 struct AreaModInfo {
     std::string statId;
     int         value = 0;
@@ -228,6 +239,7 @@ struct PlanResult {
     PlacedBomb                 indicator{};
     bool                       indicatorFail = false;
     std::vector<DiagEntity>    diagEntities;
+    std::vector<SentryInfo>    sentries;
     std::vector<AreaModInfo>   areaMods;
 };
 
@@ -236,8 +248,10 @@ struct PanelPick {
     int station = -1; // index into PlanResult::runeshapes
 };
 
-// One spelling for a reward. The host and the game panel differ in three ways:
+// One spelling for a reward. The host and the game panel differ in these ways:
 //   "Detonate Living" x1      vs  "Skill: Detonate Living"
+//   "Triskelion Cascade" x1   vs  "Skill Level 20: Triskelion Cascade"
+//   "Healing Runes" x1        vs  "Support: Healing Runes"
 //   "Unique Belt" x1          vs  "[Rarity|Unique] Belt" x1
 //   "5x Random Currency" x1   vs  "Random Currency" x5
 inline std::pair<std::string, int> RewardKey(std::string_view raw, int count) {
@@ -258,9 +272,12 @@ inline std::pair<std::string, int> RewardKey(std::string_view raw, int count) {
         while (!name.empty() && name.back() == ' ') name.pop_back();
     };
     trim();
-    if (name.starts_with("skill:")) {
-        name.erase(0, 6);
-        trim();
+    if (const auto colon = name.find(": "); colon != std::string::npos) {
+        const auto kind = std::string_view(name).substr(0, colon);
+        if (kind == "skill" || kind == "support" || kind.starts_with("skill level ")) {
+            name.erase(0, colon + 2);
+            trim();
+        }
     }
     size_t digits = 0;
     int inner = 0;
@@ -302,12 +319,20 @@ inline std::vector<PanelPick> MatchPanelRecipes(const PlanResult& plan,
             bestHits = hits;
             bestExtra = extra;
 
-            const auto want = RewardKey(rs.rewards.front().name, rs.rewards.front().count);
-            int row = -1;
-            for (int r = 0; r < static_cast<int>(rows.size()); ++r) {
-                if (rows[r] != want) continue;
-                row = row == -1 ? r : -2; // listed twice: only the runes differ, which the text does not show
+            // A skill can be listed twice, as a long level 20 recipe and a short one.
+            // The panel lists long recipes first, so equal names pair up by length.
+            const auto& advised = rs.rewards.front();
+            const auto want = RewardKey(advised.name, advised.count);
+            int longer = 0, same = 0, row = -1, seen = 0;
+            for (const auto& rw : rs.rewards) {
+                if (RewardKey(rw.name, rw.count) != want) continue;
+                ++same;
+                longer += rw.recipeSize > advised.recipeSize;
+                if (&rw != &advised && rw.recipeSize == advised.recipeSize) longer = 1000; // cannot be told apart
             }
+            for (int r = 0; r < static_cast<int>(rows.size()); ++r)
+                if (rows[r] == want && seen++ == longer) row = r;
+            if (seen != same) row = -1;
             if (row >= 0) picks.push_back({row, i});
         }
         if (!picks.empty()) break;
@@ -411,6 +436,31 @@ inline void ApplyExpeditionMods(EffectiveParams& ep, const std::vector<AreaModIn
     const float scaled = static_cast<float>(ep.maxCharges) * (1.0f + ep.pctCharges / 100.0f);
     ep.maxCharges = std::clamp(static_cast<int>(std::round(scaled)) + ep.bonusCharges, 1, 30);
     if (onlyCharges) ep.maxCharges = (std::min)(onlyCharges, 30);
+}
+
+// Runes named by a modifier id or name such as "SentinelRuneFire1" or "Fire Rune".
+// Whole words only, split at case changes and non-letters.
+inline std::vector<std::string> RunesInModName(std::string_view text) {
+    static constexpr std::string_view kRunes[] = {
+        "adaptive", "arcane", "bait", "bloodletting", "bond", "celestial", "cold", "cyclonic", "death",
+        "earth", "electrocuting", "fire", "gasp", "life", "lightning", "momentum", "moon", "oath",
+        "opulent", "power", "prismatic", "protective", "rage", "rebirth", "sky", "soul", "stone",
+        "tempest", "tidal", "time", "toxic", "vision", "ward", "wisdom"};
+    std::vector<std::string> found;
+    std::string word;
+    const auto flush = [&] {
+        if (std::find(std::begin(kRunes), std::end(kRunes), word) != std::end(kRunes) &&
+            std::find(found.begin(), found.end(), word) == found.end()) found.push_back(word);
+        word.clear();
+    };
+    for (const char ch : text) {
+        const bool upper = ch >= 'A' && ch <= 'Z';
+        if (upper || !(ch >= 'a' && ch <= 'z')) flush();
+        if (upper) word += static_cast<char>(ch + 32);
+        else if (ch >= 'a' && ch <= 'z') word += ch;
+    }
+    flush();
+    return found;
 }
 
 enum class RuneTier : int { B = 0, A = 1, S = 2, SPlus = 3, Top = 4, Avoid = 5 };
@@ -558,6 +608,13 @@ inline std::string FormatDebugLog(const PlanResult& plan, const PlannerSettings&
             << ") distStart=" << dStart << " fail=" << (plan.indicatorFail ? 1 : 0) << "\n";
     }
 
+    out << "\n-- Sentry candidates (" << plan.sentries.size() << ") --\n";
+    for (const auto& sentry : plan.sentries) {
+        out << "  id=" << sentry.id << " path=" << sentry.path << " runes=";
+        for (const auto& rune : sentry.runes) out << rune << ",";
+        out << "\n";
+        for (const auto& mod : sentry.mods) out << "    mod " << mod << "\n";
+    }
     out << "\n-- Raw Expedition-Related Entities (" << plan.diagEntities.size() << ") --\n";
     for (const auto& de : plan.diagEntities) {
         out << "  id=" << de.id
@@ -677,6 +734,8 @@ public:
 
     void ResetArea(uint64_t areaCounter) {
         m_advice.clear();
+        m_sentries.clear();
+        m_sentryRunes.clear();
         m_areaCounter = areaCounter;
         m_nextModCheck = {};
         m_areaModValues.clear();
@@ -745,6 +804,8 @@ public:
             if (e.EntityType == PluginSDK::EntityType::Item || e.EntityType == PluginSDK::EntityType::Player)
                 continue;
             const auto pathLower = WideToAsciiLower(e.Path);
+            if (pathLower.find("sentinel") != std::string::npos || pathLower.find("sentry") != std::string::npos ||
+                pathLower.find("verisium") != std::string::npos) ReadSentry(e, pathLower, ctx);
             const bool isExpPath = pathLower.find("expedition") != std::string::npos ||
                                    pathLower.find("runeshape") != std::string::npos ||
                                    pathLower.find("kalguur") != std::string::npos;
@@ -1076,7 +1137,10 @@ public:
                 m_areaModValues = std::move(mods);
             }
         }
-        if (entityChanged || switched || forceRecompute || m_dirty || modsChanged || bombsChanged || stationsChanged ||
+        auto sentryRunes = SentryRuneKey();
+        const bool sentryChanged = sentryRunes != m_sentryRunes;
+        m_sentryRunes = std::move(sentryRunes);
+        if (entityChanged || switched || forceRecompute || m_dirty || modsChanged || sentryChanged || bombsChanged || stationsChanged ||
             canPlan != m_lastPlan.canPlan || finished != m_finished || diagnostics != m_diagnostics ||
             ninjaRevision != m_ninjaRevision || hostRevision != m_hostRevision ||
             walkGrid.data != m_gridData || m_bossFound != m_lastPlan.hasBoss) {
@@ -1139,6 +1203,37 @@ public:
     ~ExpeditionAnalyzer() { Shutdown(); }
 
 private:
+    void ReadSentry(const PluginSDK::Entity& e, const std::string& path, const PluginSDK::Context* ctx) {
+        if (!m_sentries.contains(e.Id) && m_sentries.size() >= 64) return;
+        auto& sentry = m_sentries[e.Id];
+        sentry.id = e.Id;
+        sentry.path = path;
+        sentry.lastSeen = std::chrono::steady_clock::now();
+        if (!sentry.mods.empty() || sentry.readsLeft <= 0 || !e.Components.OMP) return;
+        --sentry.readsLeft;
+        for (const auto& mod : ctx->Components.EnumerateMonsterMods(e.Components.OMP)) {
+            sentry.mods.push_back(std::to_string(mod.GenerationType) + ":" + mod.Id + " (" + mod.Name + ")");
+            // The implicit "Empowers N total Power" is not a rune.
+            if (mod.GenerationType != 1 && mod.GenerationType != 2) continue;
+            for (auto& rune : RunesInModName(mod.Id + " " + mod.Name))
+                if (std::find(sentry.runes.begin(), sentry.runes.end(), rune) == sentry.runes.end())
+                    sentry.runes.push_back(std::move(rune));
+        }
+    }
+
+    // Sentries around the player. One that is gone for a while no longer counts.
+    std::string SentryRuneKey() {
+        const auto now = std::chrono::steady_clock::now();
+        std::erase_if(m_sentries, [&](const auto& kv) { return now - kv.second.lastSeen > std::chrono::seconds(10); });
+        std::vector<std::string> runes;
+        for (const auto& [id, sentry] : m_sentries) runes.insert(runes.end(), sentry.runes.begin(), sentry.runes.end());
+        std::sort(runes.begin(), runes.end());
+        runes.erase(std::unique(runes.begin(), runes.end()), runes.end());
+        std::string key;
+        for (const auto& rune : runes) key += rune + ",";
+        return key;
+    }
+
     struct CachedCoord {
         float x = 0.0f, y = 0.0f, z = 0.0f;
     };
@@ -1173,6 +1268,8 @@ private:
         float rarityBonus = 0.0f;
     };
     std::unordered_map<uint64_t, Advice> m_advice;
+    std::unordered_map<uint32_t, SentryInfo> m_sentries;
+    std::string m_sentryRunes;
     int m_adviceHoles = 0, m_adviceRunes = 0;
     std::chrono::steady_clock::time_point m_nextModCheck{};
     std::vector<std::pair<std::string, int>> m_areaModValues;
@@ -1331,6 +1428,7 @@ private:
         for (const auto& [id, de] : m_diagEntities) {
             res.diagEntities.push_back(de);
         }
+        for (const auto& [id, sentry] : m_sentries) res.sentries.push_back(sentry);
 
         if (m_detonatorFound) {
             res.startX = m_detX;
@@ -1522,7 +1620,13 @@ private:
                 // Known to propagate, but the host has not resolved the rune.
                 if (options.empty()) options.push_back({0, base + (res.effective.runesPass && rs.propagationCount > 0 ? 0.5 * kRemnant : 0.0), -1});
             }
-            m_memo[0] = {Entry{}};
+            // A sentry already gives its runes to everything in the area: count them
+            // as carried, so that no remnant is spent on a rune that adds nothing.
+            Entry start;
+            for (const auto& sentry : res.sentries)
+                for (const auto& rune : sentry.runes) start.runes |= Parse(rune);
+            start.runes &= ~Mask(RuneTier::Avoid);
+            m_memo[0] = {start};
         }
 
         double Score(uint64_t mask) { return Value(Frontier(mask).front()); }
@@ -1625,7 +1729,15 @@ private:
         for (int k = 0; k < count; ++k) {
             if (!placed[k]) continue;
             placedMask |= bit(k);
-            if (placedFinale < 0 || holes(k) > holes(placedFinale)) placedFinale = k;
+        }
+        // Of equally large remnants the one set off last is the finale.
+        uint64_t numbered = 0;
+        for (const auto& pb : res.placedBombs) {
+            for (uint64_t hits = hitMask(pb.gridX, pb.gridY) & placedMask & ~numbered; hits; hits &= hits - 1) {
+                const int k = std::countr_zero(hits);
+                numbered |= bit(k);
+                if (placedFinale < 0 || holes(k) >= holes(placedFinale)) placedFinale = k;
+            }
         }
 
         const int alreadyDone = static_cast<int>(std::count_if(res.runeshapes.begin(), res.runeshapes.end(),
@@ -1800,6 +1912,12 @@ private:
 
     static void BuildRouteInternal(PlanResult& res, const PlannerSettings& s, const WalkGridView& walkGrid,
                                    std::stop_token stop) {
+        // The plan may still show the previous advice; never let it leak into the new one.
+        for (auto& rs : res.runeshapes) {
+            rs.order = 0;
+            rs.finale = false;
+            rs.rarityBonus = 0.0f;
+        }
         const int maxCharges = res.effective.maxCharges;
         const float maxStep  = res.effective.maxStep;
         const float blastR   = res.effective.blastR;

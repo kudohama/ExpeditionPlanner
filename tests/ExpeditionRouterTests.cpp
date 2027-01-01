@@ -575,6 +575,114 @@ static void PanelNames() {
     CHECK(FormatPanelLog(p, rows).find("PICK row 3 for #3") != std::string::npos);
 }
 
+static void PanelFromRealLog() {
+    // MapMezzanine, 1 January 2027: the panel and the remnant it belongs to.
+    const std::vector<std::pair<std::string, int>> rows = {
+        {"Skill Level 20: Skyfall", 1}, {"Skill Level 20: Triskelion Cascade", 1}, {"Skill Level 20: Runic Reprieve", 1},
+        {"Skill Level 20: Leylines", 1}, {"Skill Level 20: Animus Exchange", 1}, {"Support: Healing Runes", 1},
+        {"Skill: Skyfall", 1}, {"Skill: Triskelion Cascade", 1}, {"Skill: Runic Reprieve", 1},
+        {"Skill: Leylines", 1}, {"Skill: Animus Exchange", 1}};
+    PlanResult p;
+    p.runeshapes.resize(1);
+    auto& rs = p.runeshapes[0];
+    rs.order = 4;
+    const auto add = [&](const char* name, int size) {
+        PricedReward rw;
+        rw.name = name;
+        rw.count = 1;
+        rw.recipeSize = size;
+        rs.rewards.push_back(rw);
+    };
+    add("Triskelion Cascade", 6);
+    add("Triskelion Cascade", 4);
+    for (const auto name : {"Skyfall", "Runic Reprieve", "Leylines", "Animus Exchange"}) {
+        add(name, 4);
+        add(name, 6);
+    }
+    add("Healing Runes", 4);
+    auto picks = MatchPanelRecipes(p, rows);
+    CHECK(picks.size() == 1 && picks[0].row == 1); // the level 20 row
+    std::swap(rs.rewards[0], rs.rewards[1]);
+    picks = MatchPanelRecipes(p, rows);
+    CHECK(picks.size() == 1 && picks[0].row == 7); // the short recipe
+    rs.rewards[1].recipeSize = 4;
+    CHECK(MatchPanelRecipes(p, rows).empty());     // same name, same length
+}
+
+static std::vector<MonsterModAbi> sentryMods;
+
+static void SentryRunes() {
+    using Names = std::vector<std::string>;
+    CHECK(RunesInModName("Fire Rune") == Names{"fire"});
+    CHECK((RunesInModName("Expedition2SentinelRuneMoon1 Moon Rune") == Names{"moon"}));
+    CHECK(RunesInModName("EmpoweredLifetime Towards").empty());
+
+    Fixture f;
+    f.settings.ActivePreset = RoutePreset::RuneFinale;
+    f.Station(10, 600, 500, 3, 0);
+    f.Reward(10, "Fire recipe", 1, "Fire", 200);
+    f.Reward(10, "Cold recipe", 1, "Cold");
+    f.Station(11, 700, 500, 9, 0);
+    f.Reward(11, "End", 1, "Soul");
+    CHECK(Info(f.Run(), 10).bestName == "Fire recipe" && f.analyzer.LastPlan().inheritedRunes == 1);
+
+    HostAbi host{};
+    host.size_bytes = sizeof(host);
+    host.enumerate_monster_mods = [](uintptr_t, PsdkMonsterModVisitorFn cb, void* data) {
+        for (const auto& m : sentryMods) cb(&m, data);
+    };
+    host.memory.read_string = [](uintptr_t addr, char* buf, size_t size) -> size_t {
+        const std::string_view text = reinterpret_cast<const char*>(addr);
+        if (buf && size) buf[text.copy(buf, size - 1)] = 0;
+        return text.size() + 1;
+    };
+    f.ctx.Components.Init(nullptr, &host);
+    const auto mod = [](const char* id, int type) {
+        MonsterModAbi m{};
+        m.id_addr = reinterpret_cast<uintptr_t>(id);
+        m.generation_type = type;
+        return m;
+    };
+    sentryMods = {mod("SentinelEmpowersPower", 3), mod("SentinelRuneFire1", 1), mod("SentinelRuneMoon1", 2)};
+    auto sentry = Entity(70, L"Metadata/Monsters/LeagueExpedition2/VerisiumSentinel", 510, 500, PluginSDK::EntityType::Monster);
+    sentry.Components.OMP = 1;
+    f.snap.Entities.push_back(sentry);
+    const auto& p = f.Run();
+    CHECK(p.sentries.size() == 1 && (p.sentries[0].runes == Names{"fire", "moon"}));
+    CHECK(Info(p, 10).bestName == "Cold recipe" && p.inheritedRunes == 3); // Fire would repeat.
+    CHECK(FormatDebugLog(p, f.settings).find("SentinelRuneMoon1") != std::string::npos);
+}
+
+static void SingleFinaleAfterReplans() {
+    // Two equally large remnants: whatever the charges do, one END and unique numbers.
+    Fixture f;
+    f.settings.ActivePreset = RoutePreset::RuneFinale;
+    f.Station(10, 590, 500, 6, 0);
+    f.Station(11, 590, 620, 6, 0);
+    f.Station(12, 530, 560, 4, 0);
+    const char* names[] = {"Sky", "Stone", "Rebirth"};
+    for (int i = 0; i < 3; ++i) f.Reward(10 + i, names[i], 1, names[i]);
+    const auto check = [&] {
+        int ends = 0;
+        std::unordered_set<int> orders;
+        for (const auto& rs : f.Run().runeshapes) {
+            ends += rs.finale;
+            if (rs.order) CHECK(orders.insert(rs.order).second);
+        }
+        CHECK(ends == 1);
+    };
+    check();
+    uint32_t id = 80;
+    // The player sets off the planned finale early, so the other one becomes the end.
+    const bool firstIs10 = Info(f.analyzer.LastPlan(), 10).finale;
+    const std::pair<float, float> small{535.f, 545.f}, ten{585.f, 515.f}, eleven{585.f, 610.f};
+    for (const auto& [x, y] : {small, firstIs10 ? ten : eleven, firstIs10 ? eleven : ten}) {
+        f.snap.Entities.push_back(Entity(id++, L"ExpeditionExplosive", x, y));
+        check();
+    }
+    CHECK(Info(f.analyzer.LastPlan(), firstIs10 ? 11 : 10).finale);
+}
+
 static void AdviceSurvivesDetonation() {
     Fixture f;
     f.settings.ActivePreset = RoutePreset::RuneFinale;
@@ -710,6 +818,9 @@ int main() {
         LateExpeditionMods();
         PanelRecipe();
         PanelNames();
+        PanelFromRealLog();
+        SentryRunes();
+        SingleFinaleAfterReplans();
         AdviceSurvivesDetonation();
         RuneFinaleRarityOrder();
         RuneFinaleSingleCharge();

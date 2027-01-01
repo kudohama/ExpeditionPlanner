@@ -256,6 +256,10 @@ struct Panel {
         {
             auto text = I18n::TrF("win_finale", {{"runes", std::to_string(plan.inheritedRunes)},
                                                {"slots", std::to_string(plan.finaleHoles)}});
+            std::string sentryRunes;
+            for (const auto& sentry : plan.sentries)
+                for (const auto& rune : sentry.runes) sentryRunes += (sentryRunes.empty() ? "" : ", ") + rune;
+            if (!sentryRunes.empty()) text += " · Sentry: " + sentryRunes;
             for (const auto& rs : plan.runeshapes)
                 if (rs.finale && rs.rarityBonus > 0)
                     text += " · " + I18n::TrF("win_finale_rarity", {{"rarity", Number(rs.rarityBonus)}});
